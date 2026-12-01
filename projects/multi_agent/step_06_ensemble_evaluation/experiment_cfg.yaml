@@ -1,0 +1,68 @@
+device: "cuda"
+render_dashboard: true
+env:
+  clock: 0.1
+  render: "none"
+  num_agents: 6
+  terminate_on_collision: false
+  collision_penalty: 10.0
+  goal_radius: 1.2
+  initial_locations:
+    - [3.0, 5.0]
+    - [3.0, 17.5]
+    - [3.0, 30.0]
+    - [32.0, 5.0]
+    - [32.0, 17.5]
+    - [32.0, 30.0]
+  goal_locations:
+    - [32.0, 30.0]
+    - [32.0, 17.5]
+    - [32.0, 5.0]
+    - [3.0, 30.0]
+    - [3.0, 17.5]
+    - [3.0, 5.0]
+
+robot:
+  name: "dubins2d"
+  dt: 0.1
+  action_dim: 2
+  state_dim: 3
+  action_max: [6.0, 4.0]
+  action_min: [0.0, -4.0]
+  state_max: [35.0, 35.0, 6.2832]
+  state_min: [0.0, 0.0, 0.0]
+  device: "cuda"
+
+simulator:
+  data_path: "data/structured_multi_agent_env"
+
+sensor:
+  sensor_type: "downwards"
+  x_fov_size: 5.0
+  y_fov_size: 5.0
+  density_reading_per_unit_length: 5.0
+
+controller:
+  type: "cbf"
+  mode: "dual-guard"
+  k1: 5.0
+  k2: 1.0
+  rho: 1.0
+  safety:
+    safe_margin: 0.5
+    r_sense: 5.0
+  mppi:
+    horizon: 20
+    num_samples: 200
+
+mapping:
+  strategy: "" # Can be instantaneous, collage, persistent
+  cvar_alpha: 0.9
+  cost_beta: 0.5
+  ensemble_size: 8
+  noise_std: 0.1
+  sampling_temperature: 0.1
+
+fno_checkpoint: "/home/emunoz/dev/safe-nav-smoke/outputs/multi_agent_experiment/training/fno_energy_loss/2026-07-13/14-04-06/checkpoints/last.ckpt"
+fno_config: "/home/emunoz/dev/safe-nav-smoke/outputs/multi_agent_experiment/training/fno_energy_loss/2026-07-13/14-04-06/config_used.yaml" # Assuming there's a valid config here or we can mock it
+episodes: 100

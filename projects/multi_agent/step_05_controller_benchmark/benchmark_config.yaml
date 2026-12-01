@@ -1,7 +1,7 @@
 run:
-  episodes: 100
+  episodes: 5
   steps: null
-  device: null
+  device: "cuda"
   controllers: null
   output_dir: null
   render: "none"
@@ -9,29 +9,14 @@ run:
 
 agent:
   name: "dubins2d"
-  action_min: [0.0, -4.0]
-  action_max: [6.0, 4.0]
-  action_dim: 2
-  state_dim: 3
-  state_min: [0.0, 0.0, 0.0]
-  state_max: [35.0, 35.0, 6.28318530718]
-  dt: 0.1
-  device: "cpu"
 
 env:
-  num_agents: 6
-  world_x_size: 35.0
-  world_y_size: 35.0
-  clock: 0.1
-  max_steps: 1000
-  collision_radius: 0.8
   goal_radius: 1.2
   render: "rgb_array"
   render_save_every: 1
-  terminate_on_collision: false
   collision_penalty: 10.0
   smoke_density_threshold: 0.5
-  save_transitions: false
+  terminate_on_collision: true
   # Coordenadas cruzadas
   initial_locations:
     - [3.0, 5.0]
@@ -50,11 +35,11 @@ env:
 
 sensor:
   sensor_type: "global"
-  density_reading_per_unit_length: 0.0
 
 playback:
   # Ruta a los datos de la simulación base a reproducir
-  data_path: "data/smoke_env_100ep" # "/data/emunoz/hf_datasets/physics_base"
+  # Utilizando el dataset multipropósito por defecto. Verificar path si se cambió
+  data_path: "data/structured_multi_agent_env"
 
 # Diccionario de controladores. Configuraciones minimalistas gracias al polimorfismo y defaults del core.
 controllers:
@@ -70,9 +55,8 @@ controllers:
     k1: 5.0
     k2: 1.0
     rho: 1.0
-    L: 1.0
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     mppi:
       horizon: 20
@@ -84,9 +68,8 @@ controllers:
     k1: 5.0
     k2: 1.0
     rho: 1.0
-    L: 1.0
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     mppi:
       horizon: 20
@@ -98,9 +81,8 @@ controllers:
     k1: 5.0
     k2: 1.0
     rho: 1.0
-    L: 1.0
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     mppi:
       horizon: 20
@@ -109,18 +91,19 @@ controllers:
   hj_filter:
     type: "hj"
     mode: "filter"
-    control_type: "bang_bang"
+    control_type: "smooth"
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     solver:
+      mode: "relative"
       interaction_radius: 5.0
       spatial_resolution: 0.196
       angular_cells: 51
       target_time: 1.5
       dt: 0.1
       superlevel_set_epsilon: 0.2
-      safe_margin: 0.2
+      safe_margin: 0.8
     mppi:
       horizon: 20
       num_samples: 200
@@ -128,18 +111,19 @@ controllers:
   hj_dual_guard:
     type: "hj"
     mode: "dual-guard"
-    control_type: "bang_bang"
+    control_type: "smooth"
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     solver:
+      mode: "relative"
       interaction_radius: 5.0
       spatial_resolution: 0.196
       angular_cells: 51
       target_time: 1.5
       dt: 0.1
       superlevel_set_epsilon: 0.2
-      safe_margin: 0.2
+      safe_margin: 0.8
     mppi:
       horizon: 20
       num_samples: 200
@@ -149,16 +133,17 @@ controllers:
     mode: "online_dual-guard"
     control_type: "bang_bang"
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     solver:
+      mode: "relative"
       interaction_radius: 5.0
       spatial_resolution: 0.196
       angular_cells: 51
       target_time: 1.5
       dt: 0.1
       superlevel_set_epsilon: 0.2
-      safe_margin: 0.2
+      safe_margin: 0.8
     mppi:
       horizon: 20
       num_samples: 200
@@ -168,16 +153,57 @@ controllers:
     mode: "penalty"
     control_type: "bang_bang"
     safety:
-      safe_margin: 0.5
+      safe_margin: 0.8
       r_sense: 5.0
     solver:
+      mode: "relative"
       interaction_radius: 5.0
       spatial_resolution: 0.196
       angular_cells: 51
       target_time: 1.5
       dt: 0.1
       superlevel_set_epsilon: 0.2
-      safe_margin: 0.2
+      safe_margin: 0.8
+    mppi:
+      horizon: 20
+      num_samples: 200
+
+  hj_online_filter:
+    type: "hj"
+    mode: "online_filter"
+    control_type: "bang_bang"
+    safety:
+      safe_margin: 0.8
+      r_sense: 5.0
+    solver:
+      mode: "relative"
+      interaction_radius: 5.0
+      spatial_resolution: 0.196
+      angular_cells: 51
+      target_time: 1.5
+      dt: 0.1
+      superlevel_set_epsilon: 0.2
+      safe_margin: 0.8
+    mppi:
+      horizon: 20
+      num_samples: 200
+
+  hj_online_penalty:
+    type: "hj"
+    mode: "online_penalty"
+    control_type: "bang_bang"
+    safety:
+      safe_margin: 0.8
+      r_sense: 5.0
+    solver:
+      mode: "relative"
+      interaction_radius: 5.0
+      spatial_resolution: 0.196
+      angular_cells: 51
+      target_time: 1.5
+      dt: 0.1
+      superlevel_set_epsilon: 0.2
+      safe_margin: 0.8
     mppi:
       horizon: 20
       num_samples: 200

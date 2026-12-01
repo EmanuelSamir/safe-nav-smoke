@@ -8,6 +8,7 @@ from torch.distributions import Normal
 
 from src.utils.config_utils import StrictBaseModel
 from src.models.shared.schemas import FNOConfig
+from src.models.shared.heads import build_head
 
 
 
@@ -114,10 +115,8 @@ class FNO(nn.Module):
         # Temporal aggregation
         self.temporal_agg = nn.Conv3d(cfg.width, cfg.width, kernel_size=(cfg.h_ctx, 1, 1))
 
-        # (B, H, W, C_post) → (B, H, W, 2*h_pred) or (B, H, W, h_pred)
-        self.fc1 = nn.Linear(self.c_post, 128)
-        out_features = 2 * cfg.h_pred if cfg.is_probabilistic else cfg.h_pred
-        self.fc2 = nn.Linear(128, out_features)
+        # (B, H, W, C_post) -> (B, H, W, out_features)
+        self.head = build_head(cfg.head, self.c_post)
 
     def _build_feat_volume(self, frames: torch.Tensor, times: torch.Tensor | None) -> torch.Tensor:
         """Build the 3D feature volume fed to the spectral layers.
@@ -182,28 +181,17 @@ class FNO(nn.Module):
 
         # MLP decode
         x = x.permute(0, 2, 3, 1)  # (B, H, W, C_post)
-        x = F.gelu(self.fc1(x))  # (B, H, W, 128)
-        out = self.fc2(x)
-
-        if not self.cfg.is_probabilistic:
-            return out
-
-        dists = []
-
-        for h in range(self.cfg.h_pred):
-            mu = out[..., 2 * h : 2 * h + 1]
-            sigma = F.softplus(out[..., 2 * h + 1 : 2 * h + 2]) + self.cfg.min_std
-            dists.append(Normal(mu, sigma))
-
-        return dists  # List[Normal], each (B, H, W, 1)
+        
+        last_frame = frames[:, -1]
+        return self.head(x, last_frame)
 
     def autoregressive_forecast(
         self,
-        seed_frames: torch.Tensor,  # (1, h_ctx, H, W) or (h_ctx, H, W)
-        seed_t_start: int = 0,  # absolute time index of seed_frames[0]
+        seed_frames: torch.Tensor,  # (B, h_ctx, H, W)
+        seed_t_start: int | torch.Tensor = 0,  # absolute time index of seed_frames[0]
         horizon: int = 15,
-        num_samples: int = 10,
         mode: str = "mean",  # 'mean', 'sample'
+        temperature: float = 1.0,
     ) -> List[dict]:
 
         # Standardize seed_frames to always have batch dim
@@ -214,54 +202,39 @@ class FNO(nn.Module):
         h_pred = self.cfg.h_pred
         ref = max(self.cfg.sequence_length - 1, 1)
         device = seed_frames.device
+        
+        B = seed_frames.shape[0]
 
-        # Expand to S sample trajectories
-        ctx = seed_frames.expand(num_samples, -1, -1, -1).clone()  # (S, h_ctx, H, W)
-        t_offset = seed_t_start  # absolute step of the first context frame
+        # Use batch dimension natively
+        ctx = seed_frames.clone()  # (B, h_ctx, H, W)
+        
+        if isinstance(seed_t_start, int):
+            t_offset = torch.full((B,), seed_t_start, device=device, dtype=torch.float32)
+        else:
+            t_offset = seed_t_start.clone().detach().to(device=device, dtype=torch.float32)
+            
         preds = []
+        noise_cache = {}
 
         while len(preds) < horizon:
-            t_abs = torch.arange(t_offset, t_offset + h_ctx, device=device, dtype=torch.float32)
-            times = (t_abs / ref).unsqueeze(0).expand(num_samples, -1)  # (S, h_ctx)
+            t_abs = t_offset.unsqueeze(1) + torch.arange(h_ctx, device=device, dtype=torch.float32)
+            times = t_abs / ref  # (B, h_ctx)
 
             with torch.no_grad():
                 out_forward = self.forward(ctx, times)
 
-            new_frames_for_ctx = []
+            step_preds, new_frames_for_ctx = self.head.sample(out_forward, mode=mode, temperature=temperature, noise_cache=noise_cache)
             
-            if not self.cfg.is_probabilistic:
-                for h in range(h_pred):
-                    if len(preds) >= horizon:
-                        break
-                    sampled = out_forward[..., h:h+1]
-                    sample_np = sampled[..., 0].cpu().to(torch.float16).numpy()
-                    preds.append({"sample": sample_np, "mean": sample_np})
-                    new_frames_for_ctx.append(sampled)
-            else:
-                eps = torch.randn(num_samples, 1, 1, 1, device=device)
-                for d in out_forward:
-                    if len(preds) >= horizon:
-                        break
-
-                    if mode == "mean":
-                        sampled = d.mean
-                    elif mode == "sample":
-                        sampled = d.mean + d.stddev * eps
-                    else:
-                        raise ValueError(f"Unknown mode: {mode}")
-
-                    sample_np = sampled[..., 0].cpu().to(torch.float16).numpy()
-                    mu_np = d.mean[..., 0].cpu().to(torch.float16).numpy()
-                    std_np = d.stddev[..., 0].cpu().to(torch.float16).numpy()
-
-                    preds.append({"sample": sample_np, "mean": mu_np, "std": std_np})
-                    new_frames_for_ctx.append(sampled)
+            # append only the needed amount
+            needed = horizon - len(preds)
+            preds.extend(step_preds[:needed])
+            new_frames_for_ctx = new_frames_for_ctx[:needed]
 
             # Slide context window by len(new_frames_for_ctx)
             n_slide = len(new_frames_for_ctx)
             new_stack = torch.cat(
                 [f.permute(0, 3, 1, 2) for f in new_frames_for_ctx], dim=1
-            )  # Output shape: (S, n_slide, H, W)
+            )  # Output shape: (B, n_slide, H, W)
 
             # Safely append new_stack and keep exactly the last h_ctx elements
             ctx = torch.cat([ctx, new_stack], dim=1)[:, -h_ctx:]
@@ -272,62 +245,66 @@ class FNO(nn.Module):
 
 def main():
     print("Starting FNO sanity check...")
-    fno_cfg = FNOConfig(
-        h_ctx=10,
-        h_pred=5,
-        modes_t=4,
-        modes_h=8,
-        modes_w=8,
-        width=48,
-        n_layers=4,
-        use_grid=True,
-        use_time=True,
-        min_std=1e-4,
-        sequence_length=25
-    )
+    from src.models.shared.schemas import DiagonalHeadConfig, LowRankHeadConfig
+    
+    configs_to_test = [
+        ("Probabilistic + Residual + GRF", DiagonalHeadConfig(
+            type="diagonal", is_probabilistic=True, use_residual=True, use_grf_sampling=True
+        )),
+        ("Deterministic (No Residual)", DiagonalHeadConfig(
+            type="diagonal", is_probabilistic=False, use_residual=False, use_grf_sampling=False
+        )),
+        ("Low Rank (Energy Score)", LowRankHeadConfig(
+            type="low_rank", is_probabilistic=True, use_residual=True, rank_k=4
+        ))
+    ]
 
-    # 2. Instantiate FNO model
-    model = FNO(fno_cfg)
-    n = sum(p.numel() for p in model.parameters())
-    print(f"FNO params: {n:,}  (h_ctx={fno_cfg.h_ctx}, h_pred={fno_cfg.h_pred})")
-
-    B, H, W = 2, 20, 30
-    frames = torch.randn(B, fno_cfg.h_ctx, H, W)
-    times = torch.linspace(0, 0.4, fno_cfg.h_ctx).unsqueeze(0).expand(B, -1)
-
-    dists = model(frames, times)
-    assert len(dists) == fno_cfg.h_pred
-    assert dists[0].mean.shape == (B, H, W, 1)
-    print(f"Forward OK  h_pred={fno_cfg.h_pred}  mu shape={dists[0].mean.shape}")
-
-    # Rollout
-    seed = torch.randn(1, fno_cfg.h_ctx, H, W)
-    preds = model.autoregressive_forecast(seed, horizon=15, num_samples=5)
-    assert len(preds) == 15
-    assert preds[0]["sample"].shape == (5, H, W)
-    print(f"Rollout OK  horizon=15  sample={preds[0]['sample'].shape}")
-
-    # 3. Test validation error raising
-    print("Testing FNOConfig validation constraints...")
-    try:
-        FNOConfig(
+    for desc, head_cfg in configs_to_test:
+        print(f"\n--- Testing Configuration: {desc} ---")
+        fno_cfg = FNOConfig(
             h_ctx=10,
             h_pred=5,
-            modes_t=6,
+            modes_t=4,
             modes_h=8,
             modes_w=8,
             width=48,
             n_layers=4,
             use_grid=True,
             use_time=True,
-            sequence_length=25,
             min_std=1e-4,
+            sequence_length=25,
+            is_probabilistic=head_cfg.is_probabilistic,
+            head=head_cfg
         )
-        raise RuntimeError("Validation failed to raise error for modes_t > h_ctx // 2")
-    except ValueError:
-        print("Validation error raised correctly for invalid modes_t")
 
-    print("ALL OK")
+        model = FNO(fno_cfg)
+        n = sum(p.numel() for p in model.parameters())
+        print(f"FNO params: {n:,}  (h_ctx={fno_cfg.h_ctx}, h_pred={fno_cfg.h_pred})")
+
+        B, H, W = 2, 20, 30
+        frames = torch.randn(B, fno_cfg.h_ctx, H, W)
+        times = torch.linspace(0, 0.4, fno_cfg.h_ctx).unsqueeze(0).expand(B, -1)
+
+        out = model(frames, times)
+        if fno_cfg.is_probabilistic:
+            assert len(out) == fno_cfg.h_pred
+            if isinstance(out[0], dict):
+                assert out[0]["mean"].shape == (B, H, W, 1)
+                print(f"Forward OK (Probabilistic Low Rank) mu shape={out[0]['mean'].shape}")
+            else:
+                assert out[0].mean.shape == (B, H, W, 1)
+                print(f"Forward OK (Probabilistic Diagonal) mu shape={out[0].mean.shape}")
+        else:
+            assert out.shape == (B, H, W, fno_cfg.h_pred)
+            print(f"Forward OK (Deterministic) out shape={out.shape}")
+
+        seed = torch.randn(3, fno_cfg.h_ctx, H, W)
+        preds = model.autoregressive_forecast(seed, horizon=15, mode="sample" if fno_cfg.is_probabilistic else "mean")
+        assert len(preds) == 15
+        assert preds[0]["sample"].shape == (3, H, W)
+        print(f"Rollout OK  horizon=15  sample={preds[0]['sample'].shape}")
+
+    print("\nALL OK")
 
 
 if __name__ == "__main__":

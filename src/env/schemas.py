@@ -17,7 +17,8 @@ class EnvConfig(StrictBaseModel):
     initial_locations: Optional[List[List[float]]] = None
     goal_locations: Optional[List[List[float]]] = None
     render: Literal["none", "rgb_array", "human"] = "none"
-    render_save_every: int = 2
+    render_save_every: int = 1
+    video_format: Literal["gif", "mp4"] = "gif"
     terminate_on_collision: bool = False
     collision_penalty: float = -10.0
     smoke_density_threshold: Optional[float] = None

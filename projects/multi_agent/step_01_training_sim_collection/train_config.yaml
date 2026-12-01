@@ -6,6 +6,5 @@ output_path: "data/physics_multi_agent_train"
 
 test: False
 
-# If you wish to override any default value, do it here. Example:
-# smoke_params:
-#   average_wind_speed: 10.0
+smoke_params:
+  dt: 0.2

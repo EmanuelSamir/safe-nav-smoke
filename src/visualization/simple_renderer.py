@@ -114,9 +114,13 @@ class SimpleRenderer(BaseRenderer):
                 if not save_dir:
                     save_dir = "outputs"
                 os.makedirs(save_dir, exist_ok=True)
-                output_path = os.path.join(save_dir, f"render_ep_{self.video_count}.mp4")
+                fmt = getattr(self.cfg, "video_format", "gif")
+                output_path = os.path.join(save_dir, f"render_ep_{self.video_count}.{fmt}")
                 self.video_count += 1
-                self.writer = imageio.get_writer(output_path, fps=10, macro_block_size=None)
+                kwargs = {"fps": 10}
+                if fmt == "mp4":
+                    kwargs["macro_block_size"] = None
+                self.writer = imageio.get_writer(output_path, **kwargs)
                 print(f"[SimpleRenderer] Started saving video to {output_path}")
                 
             self.writer.append_data(img)

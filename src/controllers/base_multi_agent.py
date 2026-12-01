@@ -89,37 +89,87 @@ class AgentMPPI(MPPI):
         import warnings
         from scipy.spatial import KDTree
 
+        # Cache coordinate bounds to avoid recomputing np.unique for every horizon step
+        # since coords are typically exactly the same object for all steps in a prediction.
+        _last_coords_id = None
+        _cached_bounds = None
+
         for coords, flatten_risk_map in maps:
-            if torch.is_tensor(coords):
-                coords_np = coords.cpu().detach().numpy()
-            else:
-                coords_np = np.array(coords)
-                
-            if torch.is_tensor(flatten_risk_map):
-                risk_map_np = flatten_risk_map.cpu().detach().numpy()
-            else:
-                risk_map_np = np.array(flatten_risk_map)
-                
-            P = coords_np.shape[0]
-            unique_y = np.unique(np.round(coords_np[:, 1], decimals=3))
-            unique_x = np.unique(np.round(coords_np[:, 0], decimals=3))
-            H = len(unique_y)
-            W = len(unique_x)
+            is_tensor_risk = torch.is_tensor(flatten_risk_map)
             
-            if H * W == P and H > 1 and W > 1:
-                y_min, y_max = unique_y.min(), unique_y.max()
-                x_min, x_max = unique_x.min(), unique_x.max()
+            # Fast path for KDTree (unstructured points)
+            if getattr(self.config, 'use_kdtree', False):
+                if torch.is_tensor(coords):
+                    coords_np = coords.cpu().detach().numpy()
+                else:
+                    coords_np = np.array(coords)
                 
-                grid_tensor = torch.tensor(risk_map_np.reshape(1, 1, H, W), dtype=self.dtype, device=self.device)
+                if is_tensor_risk:
+                    risk_map_np = flatten_risk_map.cpu().detach().numpy()
+                else:
+                    risk_map_np = np.array(flatten_risk_map)
+                    
+                warnings.warn("Using KDTree for map lookups. This will be slower.")
+                tree = KDTree(coords_np)
+                self._cached_maps.append({
+                    "is_grid": False,
+                    "tree": tree,
+                    "risk_map_np": risk_map_np
+                })
+                continue
+
+            # Fast path for Grid (structured)
+            coords_id = id(coords)
+            if coords_id != _last_coords_id:
+                if torch.is_tensor(coords):
+                    coords_np = coords.cpu().detach().numpy()
+                else:
+                    coords_np = np.array(coords)
+                
+                P = coords_np.shape[0]
+                unique_y = np.unique(np.round(coords_np[:, 1], decimals=3))
+                unique_x = np.unique(np.round(coords_np[:, 0], decimals=3))
+                H = len(unique_y)
+                W = len(unique_x)
+                
+                if H * W == P and H > 1 and W > 1:
+                    _cached_bounds = {
+                        "H": H, "W": W,
+                        "x_min": unique_x.min(), "x_max": unique_x.max(),
+                        "y_min": unique_y.min(), "y_max": unique_y.max()
+                    }
+                else:
+                    _cached_bounds = None
+                    
+                _last_coords_id = coords_id
+
+            if _cached_bounds is not None:
+                H, W = _cached_bounds["H"], _cached_bounds["W"]
+                if is_tensor_risk:
+                    # Keep on GPU, just reshape
+                    grid_tensor = flatten_risk_map.clone().detach().to(dtype=self.dtype, device=self.device).view(1, 1, H, W)
+                else:
+                    risk_map_np = np.array(flatten_risk_map)
+                    grid_tensor = torch.tensor(risk_map_np.reshape(1, 1, H, W), dtype=self.dtype, device=self.device)
                 
                 self._cached_maps.append({
                     "is_grid": True,
                     "grid_tensor": grid_tensor,
-                    "x_min": x_min, "x_max": x_max,
-                    "y_min": y_min, "y_max": y_max
+                    "x_min": _cached_bounds["x_min"], "x_max": _cached_bounds["x_max"],
+                    "y_min": _cached_bounds["y_min"], "y_max": _cached_bounds["y_max"]
                 })
             else:
-                warnings.warn("Using KDTree for map lookups. This will be slower.")
+                # Fallback to KDTree if it's not a perfect grid even when use_kdtree=False was requested
+                if torch.is_tensor(coords):
+                    coords_np = coords.cpu().detach().numpy()
+                else:
+                    coords_np = np.array(coords)
+                if is_tensor_risk:
+                    risk_map_np = flatten_risk_map.cpu().detach().numpy()
+                else:
+                    risk_map_np = np.array(flatten_risk_map)
+                    
+                warnings.warn("Grid dims don't match points. Falling back to KDTree.")
                 tree = KDTree(coords_np)
                 self._cached_maps.append({
                     "is_grid": False,
@@ -164,13 +214,12 @@ class AgentMPPI(MPPI):
             risk_np = cached["risk_map_np"][idxs]
             risk = torch.tensor(risk_np, dtype=self.dtype, device=self.device)
             
-        if t == 0:
-            if cached["is_grid"]:
-                max_density = cached["grid_tensor"].max().item()
-            else:
-                max_density = cached["risk_map_np"].max()
-            print(f"[DEBUG] [t=0] Mapa max density: {max_density:.4f}, Trayectorias max risk: {risk.max().item():.4f}")
-            
+        # if t == 0:
+        #     if cached["is_grid"]:
+        #         max_density = cached["grid_tensor"].max().item()
+        #     else:
+        #         max_density = cached["risk_map_np"].max()
+        #     print(f"[DEBUG] [t=0] Map max density: {max_density:.4f}, Trajectories max risk: {risk.max().item():.4f}")            
         return risk
 
     def running_cost(
@@ -417,11 +466,11 @@ class BaseMultiAgentController:
         """Wire safety functions into *ego_ctrl* according to *mode*."""
         # Validate mode early — "online_dual-guard" is HJ-specific and must be
         # implemented by the subclass; base class does not handle it.
-        if mode == "online_dual-guard":
+        if mode.startswith("online"):
             raise NotImplementedError(
-                "'online_dual-guard' must be handled by the subclass before calling _make_filter_fns. "
+                "Modes starting with 'online_' must be handled by the subclass before calling _make_filter_fns. "
                 "Implement the BRT re-solve logic in _prepare_agent and then call _make_filter_fns "
-                "with mode='dual-guard' using the freshly computed value function."
+                "with the actual mode (e.g. 'dual-guard', 'filter') using the freshly computed value function."
             )
         """Wire safety functions into *ego_ctrl* according to *mode*.
 
@@ -503,54 +552,71 @@ class BaseMultiAgentController:
             )
 
 if __name__ == '__main__':
-    # Test comparativo entre KDTree y grid_sample
-    print("Corriendo test comparativo...")
+    # Comparative test between KDTree and grid_sample
+    print("Running comparative test using AgentMPPI class...")
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     
-    # Crear un grid falso de 10x10 (H=10, W=10)
+    # Imports for testing
+    from src.agents.dubins_robot import DubinsRobot
+    from src.agents.schemas import RobotConfig
+    from src.controllers.base.schemas import MPPIConfig
+    
+    # Fake configs
+    mppi_config_kdtree = MPPIConfig(
+        nx=3, num_samples=50, horizon=10, device=str(device),
+        u_min=[0.0, -1.0], u_max=[1.0, 1.0],
+        noise_sigma=[[1.0, 0.0], [0.0, 1.0]],
+        use_kdtree=True
+    )
+    mppi_config_grid = MPPIConfig(
+        nx=3, num_samples=50, horizon=10, device=str(device),
+        u_min=[0.0, -1.0], u_max=[1.0, 1.0],
+        noise_sigma=[[1.0, 0.0], [0.0, 1.0]],
+        use_kdtree=False
+    )
+    
+    # Fake robot config
+    robot_config = RobotConfig(
+        name="dubins2d", device=str(device),
+        action_dim=2, state_dim=3,
+        action_max=[1.0, 1.0], action_min=[0.0, -1.0],
+        state_max=[30.0, 30.0, 2 * np.pi],
+        state_min=[-30.0, -30.0, 0.0],
+        dt=0.1
+    )
+    
+    # Instantiate agents
+    dummy_robot = DubinsRobot(robot_config)
+    agent_kdtree = AgentMPPI(config=mppi_config_kdtree, robot=dummy_robot)
+    agent_grid = AgentMPPI(config=mppi_config_grid, robot=dummy_robot)
+    
+    # Create a fake 10x10 grid (H=10, W=10)
     x = np.linspace(0, 9, 10)
     y = np.linspace(0, 9, 10)
     xx, yy = np.meshgrid(x, y) # indexing='xy' (row-major: Y changes slow, X changes fast)
     
-    # Coordenadas (N, 2)
+    # Coordinates (N, 2)
     coords = np.stack([xx.flatten(), yy.flatten()], axis=-1)
     
-    # Riesgo aleatorio
+    # Random risk map
     risk_map = np.random.rand(100).astype(np.float32)
     
-    # Estados de trayectoria aleatorios (X, Y) dentro y fuera de límites
-    states_np = np.random.uniform(-2, 12, (50, 2)).astype(np.float32)
+    # Load maps into agents
+    maps_deque = deque([(coords, risk_map)])
+    agent_kdtree.set_maps(maps_deque)
+    agent_grid.set_maps(maps_deque)
+    
+    # Random trajectory states (X, Y, Theta) inside and outside boundaries
+    states_np = np.random.uniform(-2, 12, (50, 3)).astype(np.float32)
     states = torch.tensor(states_np, device=device)
     
-    # 1. Metodo KDTree
-    from scipy.spatial import KDTree
-    tree = KDTree(coords)
-    _, idxs = tree.query(states_np)
-    risk_kdtree = risk_map[idxs]
-    risk_kdtree_tensor = torch.tensor(risk_kdtree, device=device)
+    # 1. KDTree Method
+    risk_kdtree_tensor = agent_kdtree._compute_risk_cost(states, t=0)
     
-    # 2. Metodo Grid Sample
-    unique_y = np.unique(coords[:, 1])
-    unique_x = np.unique(coords[:, 0])
-    y_min, y_max = unique_y.min(), unique_y.max()
-    x_min, x_max = unique_x.min(), unique_x.max()
+    # 2. Grid Sample Method
+    risk_grid_sample = agent_grid._compute_risk_cost(states, t=0)
     
-    grid_tensor = torch.tensor(risk_map.reshape(1, 1, 10, 10), device=device)
-    
-    norm_x = 2.0 * (states[:, 0] - x_min) / (x_max - x_min) - 1.0
-    norm_y = 2.0 * (states[:, 1] - y_min) / (y_max - y_min) - 1.0
-    norm_grid = torch.stack([norm_x, norm_y], dim=-1).view(1, 1, -1, 2)
-    
-    sampled = torch.nn.functional.grid_sample(
-        grid_tensor, 
-        norm_grid, 
-        mode='nearest', 
-        padding_mode='border', 
-        align_corners=True
-    )
-    risk_grid_sample = sampled.view(-1)
-    
-    # Comparar
+    # Compare results
     is_close = torch.allclose(risk_kdtree_tensor, risk_grid_sample, atol=1e-5)
     print(f"Results are the same? {'YES' if is_close else 'NO'}")
     if not is_close:

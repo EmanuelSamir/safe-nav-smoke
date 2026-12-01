@@ -69,6 +69,7 @@ def load_config(config_path: str) -> IntegrationConfig:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=str, default="config_no_risk.yaml", help="Path to config file")
+    parser.add_argument("--test", action="store_true", help="Run in test mode (only 1 episode) to quickly verify")
     args, _ = parser.parse_known_args()
 
     cfg = load_config(args.config)
@@ -150,7 +151,10 @@ def main():
     # 4. Run Simulation Loop
     log.info("Starting simulation loop...")
     # Determine number of episodes
-    if hasattr(env, "smoke_simulator") and hasattr(env.smoke_simulator, "num_episodes"):
+    if args.test:
+        num_episodes_to_run = 1
+        log.info("Test mode enabled. Running only 1 episode.")
+    elif hasattr(env, "smoke_simulator") and hasattr(env.smoke_simulator, "num_episodes"):
         num_episodes_to_run = env.smoke_simulator.num_episodes
     else:
         num_episodes_to_run = 1
@@ -221,7 +225,7 @@ def main():
                                 ctx_w = torch.stack(list(smoke_history)).unsqueeze(0)
                                 
                                 preds = fno_model.model.autoregressive_forecast(
-                                    ctx_w, seed_t_start=0, horizon=cfg.mppi.horizon, num_samples=1, mode="mean"
+                                    ctx_w, seed_t_start=0, horizon=cfg.mppi.horizon, mode="mean"
                                 )
                                 
                                 # Populate maps_deque with forecasted frames

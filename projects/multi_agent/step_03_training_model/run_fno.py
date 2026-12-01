@@ -68,20 +68,31 @@ def train():
 
     monitor_metric = t_cfg.checkpoint.monitor.replace("val_", "Val/").replace("nll", "NLL").replace("loss", "Loss")
     
-    checkpoint_callback = ModelCheckpoint(
+    checkpoint_callback_best = ModelCheckpoint(
         dirpath=ckpt_dir,
         monitor=monitor_metric,
         mode=t_cfg.checkpoint.mode,
         save_top_k=t_cfg.checkpoint.save_top_k,
-        save_last=True,
+    )
+    checkpoint_callback_last = ModelCheckpoint(
+        dirpath=ckpt_dir,
+        filename="last",
+        monitor=None,
+        save_top_k=1,
     )
 
-    early_stopping = EarlyStopping(
-        monitor=monitor_metric,
-        patience=10,
-        mode=t_cfg.checkpoint.mode,
-        verbose=True
-    )
+    visualizer_callback = BaseVisualizerCallback(t_cfg.visualizer.visualize_every)
+
+    callbacks_list = [checkpoint_callback_best, checkpoint_callback_last, visualizer_callback]
+    
+    if t_cfg.checkpoint.patience is not None:
+        early_stopping = EarlyStopping(
+            monitor=monitor_metric,
+            patience=t_cfg.checkpoint.patience,
+            mode=t_cfg.checkpoint.mode,
+            verbose=True
+        )
+        callbacks_list.append(early_stopping)
 
     tb_logger = TensorBoardLogger(save_dir=output_dir, name="", sub_dir="logs")
 
@@ -90,7 +101,7 @@ def train():
         max_epochs=t_cfg.optimizer.max_epochs,
         accelerator="auto",
         devices=1,
-        callbacks=[checkpoint_callback, early_stopping, BaseVisualizerCallback(t_cfg.visualizer.visualize_every)],
+        callbacks=callbacks_list,
         logger=tb_logger,
         enable_progress_bar=True,
         log_every_n_steps=10,

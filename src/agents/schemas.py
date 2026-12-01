@@ -1,4 +1,6 @@
-from typing import List, Literal
+from typing import List, Literal, Union
+from typing_extensions import Annotated
+from pydantic import Field
 
 from pydantic import model_validator
 
@@ -35,3 +37,7 @@ class DubinsConfig(RobotConfig):
     state_max: List[float] = [35.0, 35.0, 6.28]
     dt: float = 0.1
     device: Literal["cpu", "cuda", "mps"] = "cpu"
+
+AgentConfigType = Annotated[
+    Union[DubinsConfig], Field(discriminator="name")
+]

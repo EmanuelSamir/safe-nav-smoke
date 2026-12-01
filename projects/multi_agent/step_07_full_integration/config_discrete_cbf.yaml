@@ -1,0 +1,41 @@
+experiment_mode: "discrete_cbf"
+
+robot:
+  name: "dubins2d"
+
+env:
+  num_agents: 6
+  goal_radius: 1.2
+  render: "none"
+  render_save_every: 1
+  collision_penalty: 10.0
+  smoke_density_threshold: null
+  terminate_on_collision: true
+  save_transitions: true
+  save_global_map_transitions: false
+  clock: 0.1
+  # Coordenadas cruzadas
+  initial_locations:
+    - [3.0, 5.0]
+    - [3.0, 17.5]
+    - [3.0, 30.0]
+    - [32.0, 5.0]
+    - [32.0, 17.5]
+    - [32.0, 30.0]
+  goal_locations:
+    - [32.0, 30.0]
+    - [32.0, 17.5]
+    - [32.0, 5.0]
+    - [3.0, 30.0]
+    - [3.0, 17.5]
+    - [3.0, 5.0]
+
+simulator:
+  data_path: "data/structured_multi_agent_env"
+
+sensor:
+  sensor_type: "global"
+
+discrete_cbf:
+  smoke_threshold: 0.6
+  discrete_epsilon: 0.5

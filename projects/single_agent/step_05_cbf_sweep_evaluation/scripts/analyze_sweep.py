@@ -200,9 +200,9 @@ if not df.empty:
     summary_df['Norm_Failure'] = (100.0 - summary_df['Success_Rate']) / 100.0
 
     # 3. Definir pesos de balance (Priorizando viabilidad del solver QP y seguridad aérea)
-    w_safety = 0.3      # Peso para mitigar el humo inhalado
-    w_viability = 0.3   # Peso para mantener alto Success Rate (evitar QPs infeisbles)
-    w_time = 0.3        # Peso para el tiempo de misión
+    w_safety = 0.2      # Peso para mitigar el humo inhalado
+    w_viability = 0.1   # Peso para mantener alto Success Rate (evitar QPs infeisbles)
+    w_time = 0.7        # Peso para el tiempo de misión
 
     # 4. Calcular la pérdida total usando la Distancia Euclidiana Ponderada al punto ideal (0,0,0)
     summary_df['Pareto_Loss'] = np.sqrt(

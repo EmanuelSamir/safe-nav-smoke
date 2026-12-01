@@ -19,6 +19,8 @@ class EpisodeMetrics:
     min_separation: float
     smoothness: float
     avg_planning_latency_ms: float
+    max_planning_latency_ms: float
+    smoke_mean: float
     smoke_q1: float
     smoke_median: float
     smoke_q3: float
@@ -36,6 +38,8 @@ class EpisodeMetrics:
             "Min Separation (m)": self.min_separation,
             "Smoothness": self.smoothness,
             "Avg Latency (ms)": self.avg_planning_latency_ms,
+            "Max Latency (ms)": self.max_planning_latency_ms,
+            "Smoke Mean": self.smoke_mean,
             "Smoke Q1": self.smoke_q1,
             "Smoke Median": self.smoke_median,
             "Smoke Q3": self.smoke_q3,
@@ -55,7 +59,7 @@ class BenchmarkTracker:
         
     def _initialize_csv(self):
         # Dummy instance just to get keys
-        dummy = EpisodeMetrics("", 0, False, False, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0).to_dict()
+        dummy = EpisodeMetrics("", 0, False, False, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0).to_dict()
         self.headers = list(dummy.keys())
         
         if not os.path.exists(self.csv_file):

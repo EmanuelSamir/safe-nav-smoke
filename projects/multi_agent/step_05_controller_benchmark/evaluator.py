@@ -20,103 +20,33 @@ def to_numpy(data):
         return data.detach().cpu().numpy()
     return np.asarray(data)
 
-def _make_mppi_params(cfg_agent, cfg_mppi, device: str):
-    from src.controllers.base.schemas import MPPIConfig
-
-    u_min = torch.tensor(cfg_agent.action_min, device=device, dtype=torch.float32)
-    u_max = torch.tensor(cfg_agent.action_max, device=device, dtype=torch.float32)
-    nu = cfg_agent.action_dim
-    horizon = cfg_mppi.horizon
-
-    alpha = float(getattr(cfg_mppi, "alpha_noise_sigma", 10.0))
-    action_range = (u_max - u_min).cpu()
-    noise_sigma = alpha * torch.diag(action_range).to(device)
-    noise_abs_cost = bool(getattr(cfg_mppi, "noise_abs_cost", False))
-
-    v_mid = ((u_min[0] + u_max[0]) / 2.0).item()
-    u_init_vec = torch.zeros(nu, device=device)
-    u_init_vec[0] = v_mid
-    u_init = u_init_vec.unsqueeze(0)
-
-    return MPPIConfig(
-        nx=cfg_agent.state_dim,
-        noise_sigma=noise_sigma,
-        num_samples=cfg_mppi.num_samples,
-        horizon=horizon,
-        lambda_=cfg_mppi.lambda_,
-        device=device,
-        u_min=u_min,
-        u_max=u_max,
-        u_init=u_init,
-        noise_abs_cost=noise_abs_cost,
-        step_dependent_dynamics=True,
-    )
-
 def instantiate_controller(name: str, cfg_controller, robot_params, env_cfg):
-    device = robot_params.device
-
     if name == "nominal":
         from src.controllers.base_multi_agent import BaseMultiAgentController
-        from src.controllers.schemas import BaseMultiAgentConfig, SharedSafetyConfig
-        mppi_params = _make_mppi_params(robot_params, cfg_controller.mppi, device)
-        config = BaseMultiAgentConfig(
-            safety=SharedSafetyConfig(),
-            mppi=mppi_params,
-            mode="filter",
-            dt=env_cfg.clock,
-        )
         return BaseMultiAgentController(
             num_agents=env_cfg.num_agents,
             robot_config=robot_params,
-            config=config,
+            config=cfg_controller,
             goal_thresh=env_cfg.goal_radius,
         )
 
     elif name.startswith("cbf"):
         from src.controllers.multi_agent_cbf import MultiAgentCBFController
-        from src.controllers.schemas import MultiAgentCBFConfig, SharedSafetyConfig
-        mppi_params = _make_mppi_params(robot_params, cfg_controller.mppi, device)
-        safety_kwargs = cfg_controller.safety.model_dump(exclude_unset=True) if getattr(cfg_controller, "safety", None) else {}
-        config = MultiAgentCBFConfig(
-            safety=SharedSafetyConfig(
-                **safety_kwargs,
-                robot_radius=env_cfg.collision_radius,
-            ),
-            mppi=mppi_params,
-            **cfg_controller.model_dump(exclude_unset=True, include={"mode", "dt", "k1", "k2", "rho"}),
-        )
         return MultiAgentCBFController(
             num_agents=env_cfg.num_agents,
             robot_config=robot_params,
-            config=config,
+            config=cfg_controller,
             goal_thresh=env_cfg.goal_radius,
         )
 
     elif name.startswith("hj"):
-        from src.controllers.base.schemas import RelativeHJSolverConfig
         from src.controllers.multi_agent_hj import MultiAgentHJController
-        from src.controllers.schemas import MultiAgentHJConfig, SharedSafetyConfig
-        mppi_params = _make_mppi_params(robot_params, cfg_controller.mppi, device)
-        sol_kwargs = cfg_controller.solver.model_dump(exclude_unset=True) if getattr(cfg_controller, "solver", None) else {}
-        sol_cfg = RelativeHJSolverConfig(**sol_kwargs)
-        safety_kwargs = cfg_controller.safety.model_dump(exclude_unset=True) if getattr(cfg_controller, "safety", None) else {}
-        
-        config = MultiAgentHJConfig(
-            safety=SharedSafetyConfig(
-                **safety_kwargs,
-                robot_radius=env_cfg.collision_radius,
-            ),
-            mppi=mppi_params,
-            solver=sol_cfg,
-            **cfg_controller.model_dump(exclude_unset=True, include={"mode", "control_type", "dt", "action_min", "action_max"}),
-        )
         controller = MultiAgentHJController(
             num_agents=env_cfg.num_agents,
             robot_config=robot_params,
-            config=config,
-            goal_thresh=env_cfg.goal_radius,
+            config=cfg_controller,
         )
-        if cfg_controller.mode != "online_dual-guard":
+        if not cfg_controller.mode.startswith("online"):
             logger.info(f"Precomputing HJI Relative value function for {name}...")
             start_hj = time.time()
             controller.solve_relative()
@@ -178,7 +108,7 @@ class Evaluator:
             simulator_cfg=simulator_params,
         )
         
-        mppi_horizon = cfg_controller.mppi.horizon if name != "nominal" else 14
+        mppi_horizon = cfg_controller.mppi.horizon
         self._warmup_controller(name, controller, initial_positions, initial_headings, mppi_horizon, env_cfg_obj.num_agents)
         
         for ep_idx in range(episodes):
@@ -204,7 +134,7 @@ class Evaluator:
             logger.info(
                 f"  Ep {ep_idx + 1} Result: {'SUCCESS' if metrics.success else 'FAILED'} | "
                 f"Avg Steps to Goal: {metrics.avg_steps_to_goal:.1f} | Reached: {metrics.reached_drones}/{env_cfg_obj.num_agents} | "
-                f"Collided Drones: {metrics.collided_drones}/{env_cfg_obj.num_agents} | Latency: {metrics.avg_planning_latency_ms:.2f} ms"
+                f"Collided Drones: {metrics.collided_drones}/{env_cfg_obj.num_agents} | Latency: {metrics.avg_planning_latency_ms:.2f} ms (Max: {metrics.max_planning_latency_ms:.2f} ms)"
             )
             
         env.close()
@@ -337,6 +267,8 @@ class Evaluator:
             min_separation=min_separation_ep,
             smoothness=omega_sq_sum_ep / max(1, omega_count_ep),
             avg_planning_latency_ms=float(np.mean(step_latencies)),
+            max_planning_latency_ms=float(np.max(step_latencies)) if step_latencies else 0.0,
+            smoke_mean=float(np.mean(smoke_densities_ep)) if smoke_densities_ep else 0.0,
             smoke_q1=float(np.percentile(smoke_densities_ep, 25)) if smoke_densities_ep else 0.0,
             smoke_median=float(np.percentile(smoke_densities_ep, 50)) if smoke_densities_ep else 0.0,
             smoke_q3=float(np.percentile(smoke_densities_ep, 75)) if smoke_densities_ep else 0.0,

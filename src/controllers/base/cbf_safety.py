@@ -68,7 +68,10 @@ class CBFFilter:
         # The CBF ensures the distance between safety points (displaced by robot_radius) is at least barrier_clearance.
         # Since the robots only move forward (v >= 0), the worst-case collision geometry (overtaking)
         # implies the safety points are at most 2*R apart when the centers are 2*R apart.
-        barrier_clearance = 2.0 * p.robot_radius + p.safe_margin
+        # If conservative_bound is True, we use the absolute worst-case lateral distance between lookahead points (2*sqrt(2)*R).
+        import math
+        eff_radius = math.sqrt(2) * p.robot_radius if p.conservative_bound else p.robot_radius
+        barrier_clearance = 2.0 * eff_radius + p.safe_margin
         relative_pos = ego_safe_pos.unsqueeze(1) - neighbor_pred_pos.unsqueeze(
             0
         )  # (batch_size, N, 2)
@@ -116,7 +119,10 @@ class CBFFilter:
         # The CBF ensures the distance between safety points (displaced by robot_radius) is at least barrier_clearance.
         # Since the robots only move forward (v >= 0), the worst-case collision geometry (overtaking)
         # implies the safety points are at most 2*R apart when the centers are 2*R apart.
-        barrier_clearance = 2.0 * p.robot_radius + p.safe_margin
+        # If conservative_bound is True, we use the absolute worst-case lateral distance between lookahead points (2*sqrt(2)*R).
+        import math
+        eff_radius = math.sqrt(2) * p.robot_radius if p.conservative_bound else p.robot_radius
+        barrier_clearance = 2.0 * eff_radius + p.safe_margin
         relative_pos = ego_safe_pos.unsqueeze(1) - neighbor_pred_pos.unsqueeze(
             0
         )  # (batch_size, N, 2)

@@ -1,5 +1,7 @@
-import logging
+import sys
 import os
+sys.path.append(os.getcwd())
+import logging
 import datetime
 import yaml
 
@@ -44,6 +46,14 @@ def main():
 
     benchmark_cfg = BenchmarkConfig(**yaml_data)
 
+    target_controller = os.environ.get("TARGET_CONTROLLER")
+    if target_controller:
+        benchmark_cfg.run.controllers = [target_controller]
+        
+    env_output_dir = os.environ.get("BENCHMARK_OUTPUT_DIR")
+    if env_output_dir:
+        benchmark_cfg.run.output_dir = env_output_dir
+
     if benchmark_cfg.run.test:
         benchmark_cfg.run.episodes = 1
 
@@ -51,7 +61,7 @@ def main():
         # Assuming execution from project root (PYTHONPATH=.)
         project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d/%H-%M-%S")
-        benchmark_cfg.run.output_dir = os.path.join(project_root, "outputs", "benchmark", timestamp)
+        benchmark_cfg.run.output_dir = os.path.join(project_root, "outputs", "multi_agent_experiment", "step_05_benchmark", timestamp)
     else:
         benchmark_cfg.run.output_dir = os.path.abspath(benchmark_cfg.run.output_dir)
 

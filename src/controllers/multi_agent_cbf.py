@@ -55,6 +55,7 @@ class MultiAgentCBFController(BaseMultiAgentController):
             dt=config.dt,
             k1=config.k1,
             k2=config.k2,
+            conservative_bound=config.conservative_bound,
         )
 
     def _prepare_agent(self, ego_key: str, ego_ctrl: AgentMPPI, neighbors: list) -> None:

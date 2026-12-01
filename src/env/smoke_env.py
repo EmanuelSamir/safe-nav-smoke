@@ -189,6 +189,7 @@ class SmokeEnv(ParallelEnv):
         elif self.env_cfg.render and self.env_cfg.render != "none":
             render_cfg = RenderConfig(
                 render_mode=self.env_cfg.render,
+                video_format=getattr(self.env_cfg, "video_format", "gif"),
                 clock=self.env_cfg.clock,
                 world_x_size=self.env_cfg.world_x_size,
                 world_y_size=self.env_cfg.world_y_size,
@@ -212,6 +213,9 @@ class SmokeEnv(ParallelEnv):
             self.env_cfg.world_x_size = self.smoke_simulator.cfg.x_size
             self.env_cfg.world_y_size = self.smoke_simulator.cfg.y_size
             self.env_cfg.max_steps = self.smoke_simulator.max_steps
+            # if self.smoke_simulator.cfg.dt is not None:
+            #     self.env_cfg.clock = self.smoke_simulator.cfg.dt
+            #     print(f"Overriding clock from playback: {self.env_cfg.clock}")
             
             # Auto-sync robot physical limits to avoid manual config errors
             if len(self.robot_cfg.state_max) >= 2:

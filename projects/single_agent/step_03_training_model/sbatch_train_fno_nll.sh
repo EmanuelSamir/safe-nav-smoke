@@ -5,7 +5,7 @@
 #SBATCH -p pleiades                         
 #SBATCH -w pleiades-0-17                    
 #SBATCH --job-name=train_fno_nll         
-#SBATCH --time=12:00:00                     
+#SBATCH --time=24:00:00                     
 #SBATCH --cpus-per-task=8                   
 #SBATCH --gpus=1                            
 #SBATCH --mem=32G                           

@@ -1,0 +1,39 @@
+project_name: "multi_agent_experiment"
+sub_project_name: "training"
+experiment_name: "fno_energy_no_res"
+seed: 42
+
+data:
+  data_path: "data/physics_multi_agent_train"
+  batch_size: 16
+  num_workers: 12
+
+loss:
+  name: "energy_score"
+  m_samples: 16
+
+model:
+  type: "fno"
+  h_ctx: 5
+  h_pred: 5
+  modes_t: 4
+  modes_h: 16
+  modes_w: 16
+  width: 64
+  n_layers: 4
+  train_rollout_steps: 1
+  head:
+    type: "low_rank"
+    rank_k: 3
+    use_residual: false
+
+checkpoint:
+  monitor: "val_loss"
+
+optimizer:
+  max_epochs: 80
+  lr: 1.0e-4
+  min_lr: 1.0e-5
+
+visualizer:
+  visualize_every: 2

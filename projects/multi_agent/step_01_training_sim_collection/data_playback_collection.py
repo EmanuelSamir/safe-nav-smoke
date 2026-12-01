@@ -11,7 +11,7 @@ from tqdm import tqdm
 # but if this is strictly needed, keep it near the top before local imports.
 sys.path.append(os.getcwd())
 
-from projects.single_agent.step_01_training_sim_collection.schema import DataCollectionConfig
+from projects.multi_agent.step_01_training_sim_collection.schema import DataCollectionConfig
 from src.env.simulator.smoke_data_schema import SmokeDataSchema
 from src.env.simulator.schemas import BlobConfig, SmokeConfig
 from src.env.simulator.smoke import Smoke

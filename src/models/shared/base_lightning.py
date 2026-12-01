@@ -83,16 +83,43 @@ def log_vis(
             
             # Predict
             preds = pl_module.model.autoregressive_forecast(
-                seed, seed_t_start=0, horizon=max_step, num_samples=1, mode="mean"
+                seed, seed_t_start=0, horizon=max_step, mode="mean"
             )
 
             for j, step in enumerate(rollout_steps):
                 idx = step - 1
-                if idx >= len(preds):
-                    break
-                mu_img = preds[idx]["mean"][0].astype("float32")
-                has_std = "std" in preds[idx]
-                std_img = preds[idx]["std"][0].astype("float32") if has_std else np.zeros_like(mu_img)
+                
+                # Check if it's probabilistic (list of dicts) or deterministic (tensor)
+                if isinstance(preds, list):
+                    if idx >= len(preds):
+                        break
+                    mu_img = preds[idx]["mean"][0].detach().cpu().numpy()
+                    if "std" in preds[idx]:
+                        std_img = preds[idx]["std"][0].detach().cpu().numpy()
+                    elif "sigma_0" in preds[idx] and "V_maps" in preds[idx]:
+                        sigma_0 = preds[idx]["sigma_0"][0]
+                        V_maps = preds[idx]["V_maps"][0]
+                        min_std = getattr(pl_module.t_cfg.model, "min_std", 1e-4)
+                        marginal_var = (sigma_0**2) * torch.sum(V_maps**2, dim=-1, keepdim=True) + min_std**2
+                        std_img = torch.sqrt(marginal_var).detach().cpu().numpy()
+                    elif "sigma_0" in preds[idx]:
+                        std_img = preds[idx]["sigma_0"][0].detach().cpu().numpy()
+                    else:
+                        std_img = np.zeros_like(mu_img)
+                    
+                    if mu_img.ndim == 3 and mu_img.shape[-1] == 1:
+                        mu_img = mu_img[..., 0]
+                        std_img = std_img[..., 0]
+                    has_std = True
+                else:
+                    if idx >= preds.shape[1]:
+                        break
+                    mu_img = preds[0, idx].detach().cpu().numpy()
+                    std_img = np.zeros_like(mu_img)
+                    has_std = False
+                    
+                mu_img = mu_img.astype("float32")
+                std_img = std_img.astype("float32")
 
                 abs_t = h_ctx + idx
                 gt_img = (
@@ -252,53 +279,28 @@ class BasePredictorModule(L.LightningModule):
         # Subclasses MUST initialize self.model
         self.model = None
 
-    def beta_nll_loss(self, dist, gt, beta):
-        var = dist.variance
-        nll = 0.5 * (((dist.mean - gt) ** 2) / var + torch.log(var))
-        weight = var.detach() ** beta
-        loss = nll * weight
-        return loss.mean()
+    def on_load_checkpoint(self, checkpoint):
+        """Handle backward compatibility for checkpoints saved before the modular heads refactor."""
+        state_dict = checkpoint.get("state_dict", {})
+        
+        # Check if this checkpoint uses the old architecture (direct fc1/fc2 instead of head.fc1/head.fc2)
+        has_old_fc1 = any(k.startswith("model.fc1.") for k in state_dict.keys())
+        
+        if has_old_fc1:
+            # Force disable residual and GRF since old weights were trained without them
+            if hasattr(self.model, "head"):
+                if hasattr(self.model.head, "use_residual"):
+                    self.model.head.use_residual = False
+            
+            # Map old keys to the new modular head structure
+            for k in list(state_dict.keys()):
+                if k.startswith("model.fc1."):
+                    new_k = k.replace("model.fc1.", "model.head.fc1.")
+                    state_dict[new_k] = state_dict.pop(k)
+                elif k.startswith("model.fc2."):
+                    new_k = k.replace("model.fc2.", "model.head.fc2.")
+                    state_dict[new_k] = state_dict.pop(k)
 
-    def energy_score_loss(self, dist, gt, m_samples, normalize_l2):
-        samples = dist.rsample(torch.Size([m_samples]))  # (M, B, H, W, 1)
-        diff_gt = samples - gt.unsqueeze(0)  # (M, B, H, W, 1)
-        if normalize_l2:
-            norm_gt = torch.sqrt(torch.mean(diff_gt**2, dim=(-3, -2, -1)) + 1e-8)  # (M, B)
-        else:
-            norm_gt = torch.sqrt(torch.sum(diff_gt**2, dim=(-3, -2, -1)) + 1e-8)  # (M, B)
-        term1 = norm_gt.mean(dim=0)  # (B,)
-
-        samples1 = samples.unsqueeze(1)  # (M, 1, B, H, W, 1)
-        samples2 = samples.unsqueeze(0)  # (1, M, B, H, W, 1)
-        diff_pairwise = samples1 - samples2  # (M, M, B, H, W, 1)
-        if normalize_l2:
-            norm_pairwise = torch.sqrt(
-                torch.mean(diff_pairwise**2, dim=(-3, -2, -1)) + 1e-8
-            )  # (M, M, B)
-        else:
-            norm_pairwise = torch.sqrt(
-                torch.sum(diff_pairwise**2, dim=(-3, -2, -1)) + 1e-8
-            )  # (M, M, B)
-        term2 = norm_pairwise.sum(dim=(0, 1)) / (2.0 * m_samples * (m_samples - 1))  # (B,)
-
-        loss = term1 - term2
-        return loss.mean()
-
-    def criterion(self, dist, gt):
-        if self.loss_cfg.name == "mse":
-            return F.mse_loss(dist, gt)
-        elif self.loss_cfg.name == "mae":
-            return F.l1_loss(dist, gt)
-        elif self.loss_cfg.name == "energy_score":
-            return self.energy_score_loss(
-                dist, gt, m_samples=self.loss_cfg.m_samples, normalize_l2=self.loss_cfg.normalize_l2
-            )
-        elif self.loss_cfg.name == "nll" or self.loss_cfg.name is None:
-            if self.loss_cfg.beta is not None:
-                return self.beta_nll_loss(dist, gt, beta=self.loss_cfg.beta)
-            return -dist.log_prob(gt).mean()
-        else:
-            raise ValueError(f"Unknown loss function: {self.loss_cfg.name}")
 
     def training_step(self, batch, batch_idx):
         opt = self.optimizers()
@@ -314,33 +316,58 @@ class BasePredictorModule(L.LightningModule):
         frames = ctx_obs.values[:, :, :, 0].view(B_size, T, self.H, self.W)
         targets = trg_obs.values.view(B_size, T, self.H, self.W, h_pred)
 
-        n_win = T - h_ctx - h_pred + 1
+        rollout = getattr(self.t_cfg.model, "train_rollout_steps", 1)
+        valid_starts = list(range(h_ctx - 1, T - h_pred * rollout + 1, h_pred))
+        n_win = len(valid_starts) * rollout
+        
         if n_win <= 0:
             return
 
         batch_loss = 0.0
-        for t in range(h_ctx - 1, T - h_pred):
-            ctx_w = frames[:, t - h_ctx + 1 : t + 1]  # (B, h_ctx, H, W)
-            times = make_times(t - h_ctx + 1, h_ctx, seq_len, self.device, B_size)
+        for t_start in valid_starts:
+            ctx_w = frames[:, t_start - h_ctx + 1 : t_start + 1]  # (B, h_ctx, H, W)
+            noise_cache = {} if self.t_cfg.model.head.is_probabilistic else None
+            rollout_loss = 0.0
+            
+            for step in range(rollout):
+                t = t_start + step * h_pred
+                times = make_times(t - h_ctx + 1, h_ctx, seq_len, self.device, B_size)
 
-            if self.t_cfg.model.is_probabilistic:
-                dists = self(ctx_w, times)  # List[Normal] of h_pred, (B,H,W,1)
+                if self.t_cfg.model.head.is_probabilistic:
+                    dists = self(ctx_w, times)  # List[Normal] of h_pred, (B,H,W,1)
+                    step_loss = self.model.head.compute_loss(dists, targets[:, t], self.loss_cfg) / n_win
+                    
+                    if step < rollout - 1:
+                        # Avanzar contexto autoregresivamente
+                        _, new_frames = self.model.head.sample(dists, mode="sample", temperature=1.0, noise_cache=noise_cache)
+                        new_stack = torch.cat([f.permute(0, 3, 1, 2) for f in new_frames], dim=1) # (B, h_pred, H, W)
+                        ctx_w = torch.cat([ctx_w, new_stack], dim=1)[:, -h_ctx:]
+                else:
+                    preds = self(ctx_w, times)  # Tensor (B, H, W, h_pred)
+                    step_loss = self.model.head.compute_loss(preds, targets[:, t], self.loss_cfg) / n_win
+                    
+                    if step < rollout - 1:
+                        new_stack = preds.permute(0, 3, 1, 2)
+                        ctx_w = torch.cat([ctx_w, new_stack], dim=1)[:, -h_ctx:]
 
-                step_loss = sum(
-                    self.criterion(dists[h], targets[:, t, :, :, h].unsqueeze(-1))
-                    for h in range(h_pred)
-                ) / (h_pred * n_win)
-            else:
-                preds = self(ctx_w, times)  # Tensor (B, H, W, h_pred)
-                step_loss = self.criterion(preds, targets[:, t]) / n_win
+                rollout_loss = rollout_loss + step_loss
+            
+            self.manual_backward(rollout_loss)
+            batch_loss += rollout_loss.item()
 
-            self.manual_backward(step_loss)
-            batch_loss += step_loss.item()
+        # Compute and log gradient norm before clipping
+        total_norm = 0.0
+        for p in self.parameters():
+            if p.grad is not None:
+                param_norm = p.grad.detach().data.norm(2)
+                total_norm += param_norm.item() ** 2
+        total_norm = total_norm ** 0.5
+        self.log("Train/GradNorm", total_norm, on_step=True, on_epoch=False, prog_bar=False)
 
         clip_grad_norm_(self.parameters(), self.opt_cfg.grad_clip)
         opt.step()
 
-        self.log("Train/Loss", batch_loss, on_step=False, on_epoch=True, prog_bar=True)
+        self.log("Train/Loss", batch_loss, on_step=True, on_epoch=True, prog_bar=True)
 
     def validation_step(self, batch, batch_idx):
         ctx_obs, trg_obs, _ = batch
@@ -364,23 +391,20 @@ class BasePredictorModule(L.LightningModule):
             ctx_w = frames[:, t - h_ctx + 1 : t + 1]
             times = make_times(t - h_ctx + 1, h_ctx, seq_len, self.device, B_size)
             
-            if self.t_cfg.model.is_probabilistic:
+            if self.t_cfg.model.head.is_probabilistic:
                 dists = self(ctx_w, times)
-                for h in range(h_pred):
-                    gt_h = targets[:, t, :, :, h].unsqueeze(-1)
-                    batch_loss += self.criterion(dists[h], gt_h).item()
-                    
-                    if hasattr(dists[h], "log_prob"):
-                        batch_nll += -dists[h].log_prob(gt_h).mean().item()
-                        batch_es += self.energy_score_loss(
-                            dists[h],
-                            gt_h,
-                            m_samples=self.loss_cfg.m_samples,
-                            normalize_l2=self.loss_cfg.normalize_l2,
-                        ).item()
+                step_loss = self.model.head.compute_loss(dists, targets[:, t], self.loss_cfg).item()
+                batch_loss += step_loss * h_pred  # because compute_loss averages over h_pred
+                
+                # Compute standardized metrics
+                metrics = self.model.head.compute_metrics(dists, targets[:, t])
+                if metrics:
+                    batch_nll += metrics.get("nll", 0.0) * h_pred
+                    batch_es += metrics.get("energy_score", 0.0) * h_pred
             else:
                 preds = self(ctx_w, times)
-                batch_loss += self.criterion(preds, targets[:, t]).item()
+                step_loss = self.model.head.compute_loss(preds, targets[:, t], self.loss_cfg).item()
+                batch_loss += step_loss * h_pred
 
         avg_loss = batch_loss / (h_pred * n_win)
         avg_nll = batch_nll / (h_pred * n_win)

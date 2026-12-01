@@ -3,12 +3,12 @@
 # SLURM CONFIGURATION
 # =====================================================================
 #SBATCH -p pleiades                         
-#SBATCH -w pleiades-0-23                     
+#SBATCH -w pleiades-0-23                    
 #SBATCH --job-name=train_conv_lstm_nll         
-#SBATCH --time=12:00:00                     
+#SBATCH --time=24:00:00                     
 #SBATCH --cpus-per-task=8                   
 #SBATCH --gpus=1                            
-#SBATCH --mem=32G                           
+#SBATCH --mem=64G                           
 
 #SBATCH --output=/home/emunoz/slurm_logs/train_conv_lstm_nll_%j.log
 #SBATCH --error=/home/emunoz/slurm_logs/train_conv_lstm_nll_%j.log

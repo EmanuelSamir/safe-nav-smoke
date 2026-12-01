@@ -1,0 +1,33 @@
+project_name: "multi_agent_experiment"
+sub_project_name: "saved_rollouts"
+data_path: "data/physics_multi_agent_test"
+max_episodes: 10
+batch_size: 128
+
+sequence_length: 30
+forecast_horizon: 20
+mode: "test"
+dense: true
+
+max_horizon_eval: 20
+
+models:
+  - name: "fno_ar_hybrid"
+    checkpoint_path: "outputs/multi_agent_experiment/training/fno_ar_hybrid/2026-07-16/18-27-41/checkpoints/last.ckpt"
+    config_path: "outputs/multi_agent_experiment/training/fno_ar_hybrid/2026-07-16/18-27-41/config_used.yaml"
+
+  # - name: "fno_ar_energy"
+  #   checkpoint_path: "outputs/multi_agent_experiment/training/fno_ar_energy/2026-07-16/02-50-08/checkpoints/last.ckpt"
+  #   config_path: "outputs/multi_agent_experiment/training/fno_ar_energy/2026-07-16/02-50-08/config_used.yaml"
+    
+  # - name: "fno_energy_loss"
+  #   checkpoint_path: "outputs/multi_agent_experiment/training/fno_energy_loss/2026-07-13/14-04-06/checkpoints/last.ckpt"
+  #   config_path: "outputs/multi_agent_experiment/training/fno_energy_loss/2026-07-13/14-04-06/config_used.yaml"
+  
+  - name: "fno_nll_loss"
+    checkpoint_path: "outputs/multi_agent_experiment/training/fno_nll_loss/2026-07-08/02-19-44/checkpoints/last.ckpt"
+    config_path: "outputs/multi_agent_experiment/training/fno_nll_loss/2026-07-08/02-19-44/config_used.yaml"
+
+  - name: "conv_lstm_beta_nll_loss"
+    checkpoint_path: "outputs/multi_agent_experiment/training/conv_lstm_beta_nll_loss/2026-07-13/01-45-03/checkpoints/last.ckpt"
+    config_path: "outputs/multi_agent_experiment/training/conv_lstm_beta_nll_loss/2026-07-13/01-45-03/config_used.yaml"

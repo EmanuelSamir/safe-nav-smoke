@@ -1,13 +1,29 @@
-project_name: "single_agent_experiment"
+project_name: "multi_agent_experiment"
 sub_project_name: "training"
-experiment_name: "conv_lstm_nll_loss"
+experiment_name: "conv_lstm_beta_nll_loss"
 seed: 42
 
 data:
-  data_path: "data/structured_smoke_slow"
+  data_path: "data/physics_multi_agent_train"
+  batch_size: 32
+  num_workers: 8
 
 loss:
   name: "nll"
+  beta: 0.5
 
 model:
   type: "conv_lstm"
+  h_ctx: 5
+  h_pred: 5
+  hidden_dim: 64
+  n_layers: 3
+  kernel_size: 5
+  min_std: 0.01
+  head:
+    type: "diagonal"
+    use_residual: false
+
+optimizer:
+  max_epochs: 250
+  lr: 1.0e-4

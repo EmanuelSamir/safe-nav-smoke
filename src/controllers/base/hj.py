@@ -136,7 +136,7 @@ class HJSolver:
             
         self.grid = self.problem_definition["grid"]
 
-        target_time = self.config.target_time
+        target_time = -abs(self.config.target_time)
         dt = self.config.dt
         epsilon = self.config.epsilon
 
@@ -166,7 +166,8 @@ class HJSolver:
                 break
 
         self.last_values = values
-        self.last_values_grad = list(jnp.gradient(self.last_values))
+        dx_tuple = tuple(np.array(self.domain[1] - self.domain[0]) / self.domain_cells)
+        self.last_values_grad = list(jnp.gradient(self.last_values, *dx_tuple))
         if self.config.print_progress:
             print(f"Total time: {time.time() - start_t:.2f}s")
         return self.last_values

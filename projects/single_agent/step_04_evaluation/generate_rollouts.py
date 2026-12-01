@@ -90,28 +90,48 @@ def generate_rollouts():
             frames = torch.from_numpy(episode_data).unsqueeze(0).to(device) # (1, T, H, W)
             T = frames.shape[1]
             
-            # Find all possible starting points for the rollout
-            time_steps = []
+            time_steps = list(range(h_ctx - 1, T - max_horizon))
+            if not time_steps:
+                continue
+                
             means = []
             stds = []
+            batch_size = getattr(cfg, "batch_size", 16)
             
-            # Predict for each valid timestep
+            # Predict in batches
             with torch.no_grad():
-                for t_idx in range(h_ctx - 1, T - max_horizon):
-                    ctx_w = frames[:, t_idx - h_ctx + 1 : t_idx + 1] # (1, h_ctx, H, W)
+                for i in range(0, len(time_steps), batch_size):
+                    batch_t_idx = time_steps[i : i + batch_size]
+                    
+                    batch_ctx = []
+                    seed_t_starts = []
+                    for t in batch_t_idx:
+                        batch_ctx.append(frames[0, t - h_ctx + 1 : t + 1])
+                        seed_t_starts.append(t - h_ctx + 1)
+                        
+                    ctx_w = torch.stack(batch_ctx) # (B, h_ctx, H, W)
+                    seed_t_tensor = torch.tensor(seed_t_starts, dtype=torch.int32, device=device)
                     
                     # Autoregressive rollout!
                     preds = model.model.autoregressive_forecast(
-                        ctx_w, seed_t_start=t_idx - h_ctx + 1, horizon=max_horizon, num_samples=1, mode="mean"
+                        ctx_w, seed_t_start=seed_t_tensor, horizon=max_horizon, mode="mean"
                     )
                     
-                    # Store means and stds for this timestep
-                    t_means = np.stack([p["mean"][0] for p in preds]) # (H_max, H, W)
-                    t_stds = np.stack([p.get("std", np.zeros_like(p["mean"]))[0] for p in preds]) # (H_max, H, W)
+                    B_curr = ctx_w.shape[0]
+                    batch_means = np.zeros((B_curr, max_horizon, dataset.H, dataset.W), dtype=np.float32)
+                    batch_stds = np.zeros((B_curr, max_horizon, dataset.H, dataset.W), dtype=np.float32)
                     
-                    time_steps.append(t_idx)
-                    means.append(t_means)
-                    stds.append(t_stds)
+                    for h_idx in range(max_horizon):
+                        # p["mean"] is already a numpy array of shape (B, H, W)
+                        m = preds[h_idx]["mean"]
+                        s = preds[h_idx].get("std", np.zeros_like(preds[h_idx]["mean"]))
+                        
+                        batch_means[:, h_idx, :, :] = m
+                        batch_stds[:, h_idx, :, :] = s
+                        
+                    for b in range(B_curr):
+                        means.append(batch_means[b])
+                        stds.append(batch_stds[b])
             
             if len(time_steps) == 0:
                 continue

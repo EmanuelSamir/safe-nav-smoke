@@ -119,7 +119,7 @@ class MultiAgentHJController(BaseMultiAgentController):
     # ------------------------------------------------------------------
 
     def get_commands(self, current_obs: Dict[str, Dict[str, Any]]) -> Dict[str, torch.Tensor]:
-        if self.hj_mode == "online_dual-guard":
+        if self.hj_mode.startswith("online"):
             # Solve relative game once per timestep for all agents
             self.solve_relative()
         return super().get_commands(current_obs)
@@ -160,7 +160,7 @@ class MultiAgentHJController(BaseMultiAgentController):
         def qp_fn(state: torch.Tensor, u: torch.Tensor, t: int = 0) -> torch.Tensor:
             return hj_filter.lrf_filter(state, u, neighbors, grid, values, grad, t)
 
-        actual_mode = "dual-guard" if self.hj_mode == "online_dual-guard" else self.hj_mode
+        actual_mode = self.hj_mode.replace("online_", "") if self.hj_mode.startswith("online") else self.hj_mode
 
         self._make_filter_fns(
             ego_ctrl,
@@ -204,7 +204,7 @@ class MultiAgentHJController(BaseMultiAgentController):
 
             return v
 
-        actual_mode = "dual-guard" if self.hj_mode == "online_dual-guard" else self.hj_mode
+        actual_mode = self.hj_mode.replace("online_", "") if self.hj_mode.startswith("online") else self.hj_mode
 
         self._make_filter_fns(
             ego_ctrl,
@@ -281,11 +281,12 @@ class MultiAgentHJController(BaseMultiAgentController):
 
 if __name__ == "__main__":
     import numpy as np
+    import torch
 
     from src.agents.schemas import RobotConfig
-
-    # RobotParams
     from src.controllers.base.schemas import RelativeHJSolverConfig
+    from src.controllers.schemas import SharedSafetyConfig, MultiAgentHJConfig
+    from src.controllers.base.schemas import MPPIConfig
 
     robot_config = RobotConfig(
         name="dubins2d",
@@ -298,46 +299,93 @@ if __name__ == "__main__":
         state_min=[-30.0, -30.0, 0.0],
         dt=0.1,
     )
-    from src.controllers.schemas import SharedSafetyConfig
 
     mppi_config = MPPIConfig(
         nx=3,
-        noise_sigma=torch.eye(2),
-        num_samples=10,
-        horizon=5,
+        noise_sigma=[[1.0, 0.0], [0.0, 1.0]],
+        num_samples=100,
+        horizon=15,
         device="cpu",
-        u_min=torch.tensor([0.0, -4.0]),
-        u_max=torch.tensor([6.0, 4.0]),
+        u_min=[0.0, -4.0],
+        u_max=[6.0, 4.0],
     )
+
     hj_solver_config = RelativeHJSolverConfig(
-        interaction_radius=10.0,
-        spatial_resolution=0.5,
-        angular_cells=18,
+        interaction_radius=8.0,
+        spatial_resolution=0.25,
+        angular_cells=25,
         accuracy="low",
-        superlevel_set_epsilon=0.0,
+        target_time=-1.5,
+        dt=0.1,
     )
+    
     shared_safety = SharedSafetyConfig(robot_radius=0.4, safe_margin=0.2, r_sense=8.0)
 
-    for mode in ("filter", "dual-guard", "penalty"):
-        config = MultiAgentHJConfig(
-            safety=shared_safety,
-            mppi=mppi_config,
-            mode=mode,
-            solver=hj_solver_config,
-            action_min=[0.0, -4.0],
-            action_max=[6.0, 4.0],
-            dt=0.1,
-        )
-        controller = MultiAgentHJController(
-            num_agents=2,
-            robot_config=robot_config,
-            config=config,
-        )
-        controller.solve_relative()
-        controller.set_goals({"agent_0": [10.0, 0.0], "agent_1": [-10.0, 0.0]})
+    config = MultiAgentHJConfig(
+        safety=shared_safety,
+        mppi=mppi_config,
+        mode="dual-guard",
+        solver=hj_solver_config,
+        action_min=[0.0, -4.0],
+        action_max=[6.0, 4.0],
+        dt=0.1,
+    )
+
+    print("--- Initializing MultiAgentHJController (dual-guard) ---")
+    controller = MultiAgentHJController(
+        num_agents=2,
+        robot_config=robot_config,
+        config=config,
+    )
+
+    print("Precomputing HJ relative BRT...")
+    controller.solve_relative()
+
+    # Toy simulation: Agent 0 at (-5, 0) moving to (5, 0). Agent 1 static at (0, 0)
+    controller.set_goals({"agent_0": [5.0, 0.0], "agent_1": [0.0, 0.0]})
+
+    state_0 = np.array([-5.0, 0.0, 0.0])
+    state_1 = np.array([0.0, 0.0, np.pi])  # static obstacle facing left
+
+    dt = 0.1
+    print("\nStarting Toy Simulation Loop (A0 moving towards A1)...")
+    min_dist = float("inf")
+
+    for step in range(1, 101):
         obs = {
-            "agent_0": {"location": [0.0, 0.0], "angle": 0.0},
-            "agent_1": {"location": [0.5, 0.0], "angle": 0.0},
+            "agent_0": {"location": state_0[:2].tolist(), "angle": state_0[2]},
+            "agent_1": {"location": state_1[:2].tolist(), "angle": state_1[2]},
         }
+
         cmds = controller.get_commands(obs)
-        print(f"[mode={mode}] Test passed. Commands:", {k: v.tolist() for k, v in cmds.items()})
+
+        v0, w0 = cmds["agent_0"].cpu().numpy()
+        v1, w1 = cmds["agent_1"].cpu().numpy()
+
+        # Simple Euler integration
+        state_0[0] += v0 * np.cos(state_0[2]) * dt
+        state_0[1] += v0 * np.sin(state_0[2]) * dt
+        state_0[2] += w0 * dt
+
+        state_1[0] += v1 * np.cos(state_1[2]) * dt
+        state_1[1] += v1 * np.sin(state_1[2]) * dt
+        state_1[2] += w1 * dt
+
+        dist = np.linalg.norm(state_0[:2] - state_1[:2])
+        min_dist = min(min_dist, dist)
+
+        print(
+            f"Step {step:02d}: A0[{state_0[0]:5.2f}, {state_0[1]:5.2f}] v={v0:4.2f} w={w0:5.2f} | "
+            f"A1[{state_1[0]:5.2f}, {state_1[1]:5.2f}] v={v1:4.2f} w={w1:5.2f} | Dist: {dist:5.2f}"
+        )
+
+        if np.linalg.norm(state_0[:2] - np.array([5.0, 0.0])) < 0.5:
+            print("\nAgent 0 reached the goal!")
+            break
+
+    print(f"\nSimulation finished. Minimum distance encountered: {min_dist:.2f} m")
+    collision_threshold = 2 * shared_safety.robot_radius
+    if min_dist < collision_threshold:
+        print(f"RESULT: COLLISION DETECTED! (Min dist {min_dist:.2f} < {collision_threshold:.2f})")
+    else:
+        print(f"RESULT: SAFE! No collision (Min dist {min_dist:.2f} >= {collision_threshold:.2f}).")

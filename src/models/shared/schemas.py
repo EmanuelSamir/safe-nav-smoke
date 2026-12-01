@@ -4,6 +4,29 @@ from pydantic import Field, model_validator
 
 from src.utils.config_utils import StrictBaseModel
 
+# 0. Head Configurations
+class BaseHeadConfig(StrictBaseModel):
+    type: str
+
+class DiagonalHeadConfig(BaseHeadConfig):
+    type: Literal["diagonal"] = "diagonal"
+    h_pred: int = 5
+    is_probabilistic: bool = True
+    use_residual: bool = False
+    min_std: float = 1e-4
+    use_grf_sampling: bool = True
+
+class LowRankHeadConfig(BaseHeadConfig):
+    type: Literal["low_rank"] = "low_rank"
+    h_pred: int = 5
+    is_probabilistic: bool = True
+    use_residual: bool = True
+    min_std: float = 1e-4
+    rank_k: int = 4
+
+HeadConfigType = Annotated[
+    Union[DiagonalHeadConfig, LowRankHeadConfig], Field(discriminator="type")
+]
 
 # 1. Base Model Configurations
 class ModelConfig(StrictBaseModel):
@@ -14,6 +37,16 @@ class ModelConfig(StrictBaseModel):
     min_std: float = 1e-4
     sequence_length: Optional[int] = 25
     is_probabilistic: bool = True
+    train_rollout_steps: int = 1
+    head: HeadConfigType = Field(default_factory=DiagonalHeadConfig)
+
+    @model_validator(mode="after")
+    def sync_head(self):
+        if self.head is not None:
+            self.head.h_pred = self.h_pred
+            self.head.is_probabilistic = self.is_probabilistic
+            self.head.min_std = self.min_std
+        return self
 
 
 class FNOConfig(ModelConfig):
@@ -68,9 +101,9 @@ class TrainingLossConfig(StrictBaseModel):
 
 
 class TrainingOptimizerConfig(StrictBaseModel):
-    lr: float = 1.0e-3
-    min_lr: float = 1.0e-4
-    max_epochs: int = 500
+    lr: float = 3.0e-3
+    min_lr: float = 3.0e-4
+    max_epochs: int = 150
     grad_clip: float = 1.0
 
 
@@ -78,10 +111,11 @@ class TrainingCheckpointConfig(StrictBaseModel):
     save_top_k: int = 3
     monitor: str = "val_nll"
     mode: str = "min"
+    patience: Optional[int] = None
 
 
 class TrainingVisualizerConfig(StrictBaseModel):
-    visualize_every: int = 5
+    visualize_every: int = 4
     rollout_steps: List[int] = [1, 5, 10, 15]
 
 
@@ -112,7 +146,4 @@ class FNOTrainingConfig(TrainingConfig):
 
 class ConvLSTMTrainingConfig(TrainingConfig):
     experiment_name: str = "conv_lstm"
-    data: TrainingDataConfig = TrainingDataConfig(batch_size=8)
     model: ConvLSTMConfig = ConvLSTMConfig(type="conv_lstm")
-    loss: TrainingLossConfig = TrainingLossConfig(name=None)
-    visualizer: TrainingVisualizerConfig = TrainingVisualizerConfig(visualize_every=10)

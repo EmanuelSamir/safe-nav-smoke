@@ -27,5 +27,6 @@ mppi:
   u_max: [6.0, 4.0]
   device: "cuda"
 
-fno_checkpoint: "outputs/single_agent_experiment/training/fno_nll_loss/2026-07-01/10-09-25/checkpoints/last.ckpt"
-fno_config: "outputs/single_agent_experiment/training/fno_nll_loss/2026-07-01/10-09-25/config_used.yaml"
+fno_checkpoint: "outputs/single_agent_experiment/training/fno_nll_loss/2026-07-05/23-09-28/checkpoints/last.ckpt"
+fno_config: "outputs/single_agent_experiment/training/fno_nll_loss/2026-07-05/23-09-28/config_used.yaml"
+

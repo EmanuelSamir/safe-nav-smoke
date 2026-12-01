@@ -1,13 +1,29 @@
-project_name: "single_agent_experiment"
+project_name: "multi_agent_experiment"
 sub_project_name: "training"
 experiment_name: "fno_nll_loss"
 seed: 42
 
 data:
-  data_path: "data/structured_smoke_slow"
+  data_path: "data/physics_multi_agent_train"
+  batch_size: 32
+  num_workers: 8
 
 loss:
   name: "nll"
 
 model:
   type: "fno"
+  h_ctx: 5
+  h_pred: 5
+  modes_t: 4
+  modes_h: 16
+  modes_w: 16
+  width: 64
+  n_layers: 4
+  use_grid: true
+  use_time: true
+  min_std: 0.001
+
+optimizer:
+  max_epochs: 250
+  lr: 1.0e-4

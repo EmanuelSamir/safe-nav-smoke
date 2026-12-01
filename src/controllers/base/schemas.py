@@ -24,6 +24,7 @@ class CBFFilterConfig(BaseFilterConfig):
     k2: float = 1.5
     smoke_threshold: float = 0.75
     rho: float = 5.0
+    conservative_bound: bool = True
 
 
 class HJFilterConfig(BaseFilterConfig):
@@ -57,6 +58,7 @@ class MPPIConfig(StrictBaseModel):
     cost_distance_weight: float = 1.0
     cost_risk_weight: float = 20.0
     cost_goal_reached: float = -100.0
+    use_kdtree: bool = False
 
 
 class BaseHJSolverConfig(StrictBaseModel):

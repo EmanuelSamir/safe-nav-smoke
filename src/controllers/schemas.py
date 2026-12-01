@@ -5,7 +5,7 @@ Fields without a default are required.
 """
 
 from typing import List, Literal, Union
-
+from typing_extensions import Annotated
 from pydantic import Field
 
 from src.controllers.base.schemas import (
@@ -29,7 +29,7 @@ class SharedSafetyConfig(StrictBaseModel):
     neighbor_mode: Literal["nearest", "all"] = "nearest"
 
 
-SafetyMode = Literal["filter", "dual-guard", "online_dual-guard", "penalty"]
+SafetyMode = Literal["filter", "dual-guard", "online_dual-guard", "penalty", "online_filter", "online_penalty"]
 
 
 class BaseMultiAgentConfig(StrictBaseModel):
@@ -39,6 +39,11 @@ class BaseMultiAgentConfig(StrictBaseModel):
     mppi: MPPIConfig
     mode: SafetyMode = "filter"
     dt: float = 0.1
+
+
+class NominalControllerConfig(BaseMultiAgentConfig):
+    """Configuration for the nominal MPPI controller."""
+    type: Literal["nominal"] = "nominal"
 
 
 class CBFSmokeConfig(StrictBaseModel):
@@ -55,16 +60,22 @@ class CBFSmokeConfig(StrictBaseModel):
 
 class MultiAgentCBFConfig(BaseMultiAgentConfig):
     """Full configuration for ``MultiAgentCBFController``."""
-
+    type: Literal["cbf"] = "cbf"
     k1: float = 1.5
     k2: float = 1.5
     rho: float = 5.0
+    conservative_bound: bool = True
 
 
 class MultiAgentHJConfig(BaseMultiAgentConfig):
     """Full configuration for ``MultiAgentHJController``."""
-
+    type: Literal["hj"] = "hj"
     solver: Union[AbsoluteHJSolverConfig, RelativeHJSolverConfig] = Field(discriminator="mode")
     action_min: List[float] = [0.0, -4.0]
     action_max: List[float] = [6.0, 4.0]
     control_type: Literal["smooth", "bang_bang"] = "smooth"
+
+ControllerConfigType = Annotated[
+    Union[NominalControllerConfig, MultiAgentCBFConfig, MultiAgentHJConfig], 
+    Field(discriminator="type")
+]
